@@ -20,7 +20,7 @@ function results = runFinalTest(trainMatPath, testMatPath, outputFolder, options
 %     final_models.mat        fitted reducers and classifiers (PRIVATE)
 %
 %   Options:
-%     'PCARetainedVariance'  percent of training variance PCA keeps (default 95, v2)
+%     'PCAComponents'        fixed PCA dimension (default 52, v2; Inf = v1 full rank)
 %     'PCAMLPAugmentation'   "none" (default) | "flip". With "flip", PCA + MLP
 %                            (and only that method) refits its own PCA and MLP on
 %                            the 200 training rows plus their left-right mirrors
@@ -36,8 +36,7 @@ arguments
     outputFolder (1,1) string
     options.GitCommit (1,1) string = ""
     options.WriteROCPlot (1,1) logical = true
-    options.PCARetainedVariance (1,1) double {mustBeReal, mustBeFinite, mustBePositive, ...
-        mustBeLessThanOrEqual(options.PCARetainedVariance, 100)} = 95
+    options.PCAComponents (1,1) double {mustBePositive, mustBeNonNan} = 52
     options.PCAMLPAugmentation (1,1) string {mustBeMember(options.PCAMLPAugmentation, ...
         ["none", "flip"])} = "none"
     options.AugmentPath (1,1) string = ""
@@ -61,7 +60,7 @@ if ~isequal(train.preprocessSpec, test.preprocessSpec)
 end
 config = runConfig(trainMatPath, testMatPath, options.GitCommit, methodOrder, classOrder);
 config.testLabelsAvailable = hasLabels;
-config.pca = pcaConfig(options.PCARetainedVariance);
+config.pca = pcaConfig(options.PCAComponents);
 augment = loadFlip(options, trainMatPath, train.sampleID);
 config.augmentation = struct('pcaMlpTraining', options.PCAMLPAugmentation, ...
     'otherMethods', 'none', 'test', 'none', 'augmentSha256', augment.sha256, ...
@@ -76,7 +75,7 @@ if options.PCAMLPAugmentation == "flip"
     trainSets(2) = struct('X', [train.X; augment.Xflip], 'y', [yTrain; yTrain]);
 end
 reducers = ["PCA", "LDA"];
-fitReducers = {@(X, y) fitPCA(X, y, 'RetainedVariance', options.PCARetainedVariance), ...
+fitReducers = {@(X, y) fitPCA(X, y, 'NumComponents', options.PCAComponents), ...
     @fitLDA};
 transformReducers = {@transformPCA, @transformLDA};
 classifiers = ["Bayes", "MLP"];
@@ -319,17 +318,16 @@ if ~isfolder(parentFolder)
 end
 end
 
-function pca = pcaConfig(retainedVariance)
-if retainedVariance < 100
-    rule = sprintf(['smallest q whose cumulative explained variance on all 200 training ' ...
-        'rows reaches %g%%, capped at the rank of the centered training matrix'], retainedVariance);
+function pca = pcaConfig(numComponents)
+if isfinite(numComponents)
+    rule = sprintf('fixed q = %d (95%% of the average training-fold variance), capped at the rank', ...
+        numComponents);
     tag = 'v2';
 else
     rule = 'rank of centered training matrix';
     tag = 'v1';
 end
-pca = struct('pipelineVersion', tag, 'retainedVariancePercent', retainedVariance, ...
-    'dimensionRule', rule);
+pca = struct('pipelineVersion', tag, 'numComponents', numComponents, 'dimensionRule', rule);
 end
 
 function config = runConfig(trainMatPath, testMatPath, gitCommit, methods, classOrder)

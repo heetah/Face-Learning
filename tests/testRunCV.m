@@ -29,18 +29,16 @@ testCase.verifyTrue(all(isfinite(folds.AUC) & folds.AUC >= 0 & folds.AUC <= 1));
 testCase.verifyTrue(all(isfinite(folds.trainSeconds) & folds.trainSeconds >= 0));
 testCase.verifyTrue(all(isfinite(folds.inferenceSeconds) & folds.inferenceSeconds >= 0));
 
-% Default v2 rule: each fold keeps the fewest PCA directions reaching 95%
-% of its training variance, never more than the numerical rank.
+% Default v2 setting: q = 52 in every fold, capped at the numerical rank.
 pcaRows = results.reductionSummary(results.reductionSummary.reducer == "PCA", :);
-testCase.verifyTrue(all(pcaRows.retainedVariancePercent >= 95 - 1e-9));
-testCase.verifyTrue(all(pcaRows.outputDim <= pcaRows.dataRank));
+testCase.verifyEqual(pcaRows.outputDim, min(52, pcaRows.dataRank));
 for fold = 1:5
     pcaFold = folds.fold == fold & startsWith(folds.method, 'PCA');
     testCase.verifyEqual(folds.featureDim(pcaFold), ...
         repmat(pcaRows.outputDim(pcaRows.fold == fold), 2, 1));
 end
 testCase.verifyEqual(results.runConfig.pca.pipelineVersion, 'v2');
-testCase.verifyEqual(results.runConfig.pca.retainedVariancePercent, 95);
+testCase.verifyEqual(results.runConfig.pca.numComponents, 52);
 testCase.verifyEqual(folds.featureDim(startsWith(folds.method, 'LDA')), ones(10, 1));
 bayes = endsWith(folds.method, 'Bayes');
 testCase.verifyEqual(folds.numParameters(bayes), 4 * folds.featureDim(bayes));
@@ -84,7 +82,7 @@ end
 function testV1RuleKeepsFullRank(testCase)
 [matPath, manifestPath, ~, outputFolder] = syntheticFiles(testCase);
 results = runCV(matPath, manifestPath, outputFolder, ...
-    'PCARetainedVariance', 100, 'WriteROCPlot', false);
+    'PCAComponents', Inf, 'WriteROCPlot', false);
 folds = results.foldMetrics;
 % A seventh direction exists only in the first validation fold.
 pcaFoldOne = folds.fold == 1 & startsWith(folds.method, 'PCA');

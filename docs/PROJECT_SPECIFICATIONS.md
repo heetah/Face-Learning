@@ -59,7 +59,7 @@ F owns one shared, deterministic, class-balanced, group-preserving five-fold man
 
 F writes the manifest explicitly rather than relying on an ungrouped random split. This makes the grouping rule visible and reproducible across MATLAB releases.
 
-There is no inner tuning loop: PCA dimension is determined by a fixed retained-variance rule on the training fold (v2.0; v1 used the training-fold numerical rank), LDA dimension follows the binary-class derivation, Gaussian Naive Bayes uses one fixed distribution, and MLP uses one fixed baseline architecture. Therefore no outer validation row is used to choose settings.
+There is no inner tuning loop: PCA dimension is fixed at q = 52 (v2.0; v1 used the training-fold numerical rank), LDA dimension follows the binary-class derivation, Gaussian Naive Bayes uses one fixed distribution, and MLP uses one fixed baseline architecture. Therefore no outer validation row is used to choose settings.
 
 ## Four fixed methods
 
@@ -67,11 +67,11 @@ There is no inner tuning loop: PCA dimension is determined by a fixed retained-v
 
 For each outer fold, fit PCA only on Xtrain. Center by that fold's column mean. Compute the numerical rank r = rank(Xtrain − mean(Xtrain, 1)) with MATLAB rank's documented default tolerance max(size(A)) × eps(norm(A)). With 160 training rows, r cannot exceed 159.
 
-**v2.0 dimension rule.** Keep the smallest q whose leading directions explain at least 95% of that training fold's total variance, capped at r: fitPCA(Xtrain, ytrain, 'RetainedVariance', 95). runCV and runFinalTest use 95 by default. On the formal training folds this gives q = 51–54; the final fit on all 200 training rows applies the same rule to those rows. The threshold is fixed in advance and never chosen from validation or test scores.
+**v2.0 dimension rule.** Keep the leading q = 52 directions, capped at r: fitPCA(Xtrain, ytrain, 'NumComponents', 52). runCV and runFinalTest pass 'PCAComponents', 52 by default, so every training fold, every augmented training set and the final fit on all 200 rows use the same 52 dimensions. 52 is where the fold-averaged singular values reach 95% cumulative variance; with q fixed, the formal folds keep 94.9–95.2% of their training variance and the 200-row final fit keeps 94.2%. The value is fixed in advance and never chosen from validation or test scores. fitPCA still offers 'RetainedVariance' for studies, but the formal pipeline does not use it.
 
-**v1 rule (kept for reproduction).** q = r, every numerically supported direction (q = 159 on every formal fold). Pass 'PCARetainedVariance', 100 to runCV or runFinalTest, or call fitPCA without the option.
+**v1 rule (kept for reproduction).** q = r, every numerically supported direction (q = 159 on every formal fold). Pass 'PCAComponents', Inf to runCV or runFinalTest, or call fitPCA without options.
 
-Store the training mean, directions, rank tolerance behavior, r, the retained-variance target, q, and explained-variance summary. Transform both training and validation rows with the same saved mean and directions. Do not fit PCA once on all 200 rows.
+Store the training mean, directions, rank tolerance behavior, r, the requested q, the q used, and explained-variance summary. Transform both training and validation rows with the same saved mean and directions. Do not fit PCA once on all 200 rows.
 
 ### C — Fisher LDA
 
@@ -89,7 +89,7 @@ Use MATLAB fitcnb with DistributionNames set to normal and Prior set to empirica
 
 Use MATLAB fitcnet with one hidden fully connected layer of 10 units, ReLU activation, predictor standardization enabled, Lambda set to 0, and IterationLimit set to 1000. Use Twister seed 2026 immediately before fitting each fold. The 10-unit ReLU layer is the documented fitcnet baseline; it is fixed for reproducibility, not claimed optimal. Do not tune the network on outer validation data.
 
-**v2.1 training augmentation (PCA + MLP only).** PCA + MLP adds the left-right mirror of every training image (prepareAugmentation, Xflip) to its training set, and refits its own PCA and MLP on those rows: 320 rows per CV training fold, 400 rows in the final fit. Validation and test images are never augmented. The other three methods use the original rows only. Reproduce the CV result with runCV(..., 'AugmentPath', augmentPath, 'Augmentation', "flip") and read the PCA + MLP row; runFinalTest takes 'PCAMLPAugmentation', "flip" and runProject.m passes it.
+**v2.1 training augmentation (PCA + MLP only).** PCA + MLP adds the left-right mirror of every training image (prepareAugmentation, Xflip) to its training set, and refits its own PCA (still q = 52) and MLP on those rows: 320 rows per CV training fold, 400 rows in the final fit. Validation and test images are never augmented. The other three methods use the original rows only. Reproduce the CV result with runCV(..., 'AugmentPath', augmentPath, 'Augmentation', "flip") and read the PCA + MLP row; runFinalTest takes 'PCAMLPAugmentation', "flip" and runProject.m passes it.
 
 Record the exact MATLAB release, toolbox versions, training history, and model properties. Train on Ztrain only; fitcnet's standardization must be learned from that training matrix and then reused for validation. For input width d, hidden width h = 10, and two classes, trainable weights and biases total h(d + 1) + 2(h + 1) = 10d + 32. Report this count separately from standardization statistics.
 
@@ -145,15 +145,16 @@ A prepares and checks the separate training and test packages; F creates the tra
 ### v2.1 — PCA + MLP adds mirrored training images
 
 - **Change.** The final PCA + MLP is trained on the 200 training images plus their left-right mirrors (400 rows); its PCA is fitted on the same 400 rows. PCA + Bayes, LDA + Bayes and LDA + MLP are unchanged. Test images are not augmented.
-- **Rule.** The augmentation adoption rule was fixed before the study (docs/AUGMENTATION_STUDY.md): mean AUC and mean accuracy not below no augmentation, and the five-fold standard deviation not larger. Under v2 only PCA + MLP meets all three, for both flip and brightness. Flip was chosen over brightness for its higher AUC and because brightness copies add rounding-error directions that break LDA.
-- **Evidence (grouped five-fold CV, v2).** PCA + MLP: accuracy 91.5 ± 6.8% → 92.0 ± 4.8%, AUC 0.971 → 0.983. The gain is one validation image, so it lies within fold noise.
+- **Rule.** The augmentation adoption rule was fixed before the study (docs/AUGMENTATION_STUDY.md): mean AUC and mean accuracy not below no augmentation, and the five-fold standard deviation not larger. Under v2 the only method and augmentation pair that meets all three is PCA + MLP with flip. Brightness lowers PCA + MLP AUC to 0.9655 and breaks both LDA methods.
+- **Evidence (grouped five-fold CV, v2, q = 52).** PCA + MLP: accuracy 90.5 ± 6.0% → 93.5 ± 5.2%, AUC 0.9745 → 0.9745. The accuracy gain is 6 of 200 validation images and lies within one fold standard deviation; AUC does not change.
 - **Test set.** Not used for this change.
 
-### v2.0 — PCA keeps 95% of training variance
+### v2.0 — PCA keeps q = 52 directions
 
-- **Change.** PCA dimension moves from q = rank (159) to the smallest q reaching 95% of training-fold variance (51–54 on the formal folds). LDA, both classifiers, the folds, the data contract, and every other setting are unchanged.
-- **Rationale.** Under v1, PCA + Bayes reached only 60.0% accuracy and AUC 0.685. The last ~30 PCA directions have the smallest training variance, but on held-out images their variance is 2–3 times larger. The per-class Gaussian standard deviations then push most validation scores toward man (87% predicted man). Keeping 95% of the variance drops those directions with a standard, label-free rule. Every threshold from 90% to 99% lies on the same AUC plateau (0.94–0.95), so the result does not depend on picking 95% exactly.
-- **Evidence (grouped five-fold CV, formal training package).** PCA + Bayes: accuracy 60.0% → 83.0%, AUC 0.685 → 0.946. PCA + MLP: accuracy 87.0% → 91.5%, AUC 0.971 → 0.971. LDA rows are identical. The rule was adopted after seeing the v1 cross-validation results, so these v2 CV numbers are a post-hoc comparison. A nested-CV check that chose q by inner-fold AUC gave PCA + Bayes AUC 0.920.
+- **Change.** PCA dimension moves from q = rank (159) to a fixed q = 52, about 95% of training-fold variance. LDA, both classifiers, the folds, the data contract, and every other setting are unchanged.
+- **Why fixed rather than recomputed per fit.** An earlier draft of v2 recomputed the 95% rule inside every fit. That gave q = 51–54 on the CV folds but 59 on the 200-row final fit and 71–74 on flip-augmented folds, so the reported CV model and the delivered model had different dimensions. A fixed q = 52 keeps them the same.
+- **Rationale.** Under v1, PCA + Bayes reached only 60.0% accuracy and AUC 0.685. The last ~30 PCA directions have the smallest training variance, but on held-out images their variance is 2–3 times larger. The per-class Gaussian standard deviations then push most validation scores toward man (87% predicted man). Keeping the leading 52 directions (about 95% of the variance) drops them without using labels. Every q from 20 to 130 lies on the same AUC plateau (0.94–0.95), so the result does not depend on picking 52 exactly.
+- **Evidence (grouped five-fold CV, formal training package).** PCA + Bayes: accuracy 60.0% → 82.0%, AUC 0.685 → 0.9445. PCA + MLP: accuracy 87.0% → 90.5%, AUC 0.971 → 0.9745. LDA rows are identical. The value was chosen after seeing the v1 cross-validation results, so these v2 CV numbers are a post-hoc comparison. A nested-CV check that chose q by inner-fold AUC gave PCA + Bayes AUC 0.920.
 - **Test set.** The official test set was not used for this change. It is evaluated once, with the frozen v2 settings.
 
 ## Privacy and review

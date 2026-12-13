@@ -149,6 +149,26 @@ verifyTrue(testCase, rejects(@() fitPCA(X, y, 'RetainedVariance', 101)));
 verifyTrue(testCase, rejects(@() fitPCA(X, y, 'RetainedVariance', NaN)));
 end
 
+function testFixedNumComponents(testCase)
+H = hadamard(8);
+Z = H(:, 2:5) .* sqrt([100 10 1 0.1]);
+M = magic(5);
+Q = orth(M(:, 1:4));
+X = Z * Q' + (1:5);
+y = categorical(repmat({'man'; 'woman'}, 4, 1));
+full = fitPCA(X, y);
+for q = 1:4
+    m = fitPCA(X, y, 'NumComponents', q);
+    verifyEqual(testCase, m.q, q);
+    verifyEqual(testCase, m.w, full.w(:, 1:q), 'AbsTol', 1e-10);
+end
+capped = fitPCA(X, y, 'NumComponents', 52);  % more than the rank
+verifyEqual(testCase, capped.q, 4);
+verifyTrue(testCase, rejects(@() fitPCA(X, y, 'NumComponents', 2.5)));
+verifyTrue(testCase, rejects(@() fitPCA(X, y, 'NumComponents', 0)));
+verifyTrue(testCase, rejects(@() fitPCA(X, y, 'NumComponents', 2, 'RetainedVariance', 95)));
+end
+
 function rejected = rejects(action)
 rejected = false;
 try

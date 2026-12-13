@@ -18,9 +18,9 @@ function results = runCV(matPath, manifestPath, outputFolder, options)
 %   Preprocessing sensitivity study option (see runPreprocessSensitivity):
 %     'FeatureCount'       columns of X (default 1024, the formal contract)
 %
-%   PCA dimension rule (project specification v2.0):
-%     'PCARetainedVariance' percent of training-fold variance PCA keeps
-%                          (default 95, the v2 rule; 100 reproduces v1,
+%   PCA dimension (project specification v2.0):
+%     'PCAComponents'      fixed number of PCA directions (default 52, the v2
+%                          setting, capped at the rank; Inf reproduces v1,
 %                          q = rank of the centered training matrix)
 
 arguments
@@ -35,8 +35,7 @@ arguments
     options.ValidationVariant (1,1) string {mustBeMember(options.ValidationVariant, ...
         ["original", "flip", "dark", "bright"])} = "original"
     options.FeatureCount (1,1) double {mustBeInteger, mustBePositive} = 1024
-    options.PCARetainedVariance (1,1) double {mustBeReal, mustBeFinite, mustBePositive, ...
-        mustBeLessThanOrEqual(options.PCARetainedVariance, 100)} = 95
+    options.PCAComponents (1,1) double {mustBePositive, mustBeNonNan} = 52
 end
 
 [parentFolder, outputFolder] = outputLocation(outputFolder);
@@ -49,7 +48,7 @@ methodOrder = ["PCA + Bayes"; "LDA + Bayes"; "PCA + MLP"; "LDA + MLP"];
 classOrder = ["man"; "woman"];
 config = runConfig(matPath, manifestPath, options.GitCommit, methodOrder, classOrder);
 config.featureCount = options.FeatureCount;
-config.pca = pcaConfig(options.PCARetainedVariance);
+config.pca = pcaConfig(options.PCAComponents);
 augment = loadAugmentation(options, matPath);
 config.augmentation = struct('training', options.Augmentation, ...
     'validation', options.ValidationVariant, 'augmentSha256', augment.sha256, ...
@@ -58,7 +57,7 @@ previousRng = rng;
 restoreRng = onCleanup(@() rng(previousRng));
 
 reducers = ["PCA", "LDA"];
-fitReducers = {@(X, y) fitPCA(X, y, 'RetainedVariance', options.PCARetainedVariance), ...
+fitReducers = {@(X, y) fitPCA(X, y, 'NumComponents', options.PCAComponents), ...
     @fitLDA};
 transformReducers = {@transformPCA, @transformLDA};
 classifiers = ["Bayes", "MLP"];
@@ -216,17 +215,16 @@ for name = ["runCV", "loadFoldData", "validateTrainDataset", "validateFoldManife
 end
 end
 
-function pca = pcaConfig(retainedVariance)
-if retainedVariance < 100
-    rule = sprintf(['smallest q whose cumulative explained variance on the training ' ...
-        'fold reaches %g%%, capped at the rank of the centered training matrix'], retainedVariance);
+function pca = pcaConfig(numComponents)
+if isfinite(numComponents)
+    rule = sprintf('fixed q = %d (95%% of the average training-fold variance), capped at the rank', ...
+        numComponents);
     tag = 'v2';
 else
     rule = 'rank of centered training matrix';
     tag = 'v1';
 end
-pca = struct('pipelineVersion', tag, 'retainedVariancePercent', retainedVariance, ...
-    'dimensionRule', rule);
+pca = struct('pipelineVersion', tag, 'numComponents', numComponents, 'dimensionRule', rule);
 end
 
 function [trainFeatures, validationFeatures, row] = reduceFold( ...
