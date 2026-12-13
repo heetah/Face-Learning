@@ -1,5 +1,18 @@
-function results = runEPipeline(matPath, manifestPath, outputParent)
-% Run both MLP baselines on the same five-fold split.
+function [results, paths] = runEPipeline(matPath, manifestPath, outputParent)
+%RUNEPIPELINE Run both MLP baselines on the same five training folds.
+% With no arguments, select the 200 training PNGs and a private output
+% folder. Build the MAT and fold manifest as in section 1 of runProject.
+% With three arguments, use the supplied MAT, manifest, and output folder.
+
+if nargin == 0
+    [matPath, manifestPath, outputParent] = prepareTrainingInputs();
+elseif nargin ~= 3
+    error('FaceLab:E:PipelineArguments', ...
+        'Run without arguments or supply the MAT, manifest, and private output folder.');
+end
+
+paths = struct('matPath', matPath, 'manifestPath', manifestPath, ...
+    'outputParent', outputParent);
 
 results.pca = pipelineTemplate(matPath, manifestPath, ...
     fullfile(outputParent, "pca_mlp"), ...
@@ -18,6 +31,20 @@ results.lda = pipelineTemplate(matPath, manifestPath, ...
     'FitClassifier', @fitMLP, ...
     'PredictClassifier', @predictMLP, ...
     'ParameterCount', @countMLPParameters);
+end
+
+function [matPath, manifestPath, outputParent] = prepareTrainingInputs()
+repoRoot = fileparts(fileparts(mfilename('fullpath')));
+trainRoot = uigetdir(pwd, 'Select the new training image folder (200 PNGs)');
+assert(~isequal(trainRoot, 0), 'No training folder selected.');
+privateFolder = uigetdir(fileparts(repoRoot), 'Select a private output folder outside the repo');
+assert(~isequal(privateFolder, 0), 'No private output folder selected.');
+checkPrivateFolder(privateFolder, repoRoot);
+
+outputParent = prepareData(trainRoot, privateFolder);
+matPath = fullfile(outputParent, 'train_dataset.mat');
+[~, ~, foldPaths] = prepareFHandoff(matPath);
+manifestPath = foldPaths.manifest;
 end
 
 function count = countMLPParameters(model)
