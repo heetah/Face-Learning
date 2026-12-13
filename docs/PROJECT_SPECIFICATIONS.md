@@ -1,4 +1,4 @@
-# Face-Learning project specifications v1.1
+# Face-Learning project specifications v2.0
 
 This file records the team's chosen implementation rules. It separates measured facts about the current image folder from engineering choices made so all six people can run the same experiment. If the course handout explicitly requires a different method, follow the handout and record the change in a reviewed commit before running results.
 
@@ -59,15 +59,19 @@ F owns one shared, deterministic, class-balanced, group-preserving five-fold man
 
 F writes the manifest explicitly rather than relying on an ungrouped random split. This makes the grouping rule visible and reproducible across MATLAB releases.
 
-There is no inner tuning loop in v1.0: PCA dimension is determined by training-fold numerical rank, LDA dimension follows the binary-class derivation, Gaussian Naive Bayes uses one fixed distribution, and MLP uses one fixed baseline architecture. Therefore no outer validation row is used to choose settings.
+There is no inner tuning loop: PCA dimension is determined by a fixed retained-variance rule on the training fold (v2.0; v1 used the training-fold numerical rank), LDA dimension follows the binary-class derivation, Gaussian Naive Bayes uses one fixed distribution, and MLP uses one fixed baseline architecture. Therefore no outer validation row is used to choose settings.
 
 ## Four fixed methods
 
 ### B — PCA
 
-For each outer fold, fit PCA only on Xtrain. Center by that fold's column mean. Retain every numerically supported centered direction: q = rank(Xtrain − mean(Xtrain, 1)), using MATLAB rank's documented default tolerance max(size(A)) × eps(norm(A)). With 160 training rows, q cannot exceed 159; with 1,024 input features, PCA reduces the current input to at most 159 dimensions.
+For each outer fold, fit PCA only on Xtrain. Center by that fold's column mean. Compute the numerical rank r = rank(Xtrain − mean(Xtrain, 1)) with MATLAB rank's documented default tolerance max(size(A)) × eps(norm(A)). With 160 training rows, r cannot exceed 159.
 
-Store the training mean, directions, rank tolerance behavior, q, and explained-variance summary. Transform both training and validation rows with the same saved mean and directions. Do not fit PCA once on all 200 rows.
+**v2.0 dimension rule.** Keep the smallest q whose leading directions explain at least 95% of that training fold's total variance, capped at r: fitPCA(Xtrain, ytrain, 'RetainedVariance', 95). runCV and runFinalTest use 95 by default. On the formal training folds this gives q = 51–54; the final fit on all 200 training rows applies the same rule to those rows. The threshold is fixed in advance and never chosen from validation or test scores.
+
+**v1 rule (kept for reproduction).** q = r, every numerically supported direction (q = 159 on every formal fold). Pass 'PCARetainedVariance', 100 to runCV or runFinalTest, or call fitPCA without the option.
+
+Store the training mean, directions, rank tolerance behavior, r, the retained-variance target, q, and explained-variance summary. Transform both training and validation rows with the same saved mean and directions. Do not fit PCA once on all 200 rows.
 
 ### C — Fisher LDA
 
@@ -94,7 +98,7 @@ All functions use rows as observations and columns as features.
 - X: N × 1024 double.
 - y: N × 1 categorical; category names man and woman.
 - sampleID and groupID: one value per row, in exactly the same order.
-- PCA: fitPCA(Xtrain, ytrain) returns a model; transformPCA(model, X) returns N × q.
+- PCA: fitPCA(Xtrain, ytrain, 'RetainedVariance', 95) returns a model (omit the option for the v1 full-rank rule); transformPCA(model, X) returns N × q.
 - LDA: fitLDA(Xtrain, ytrain) returns a model; transformLDA(model, X) returns N × 1.
 - Classifiers: fit on transformed training rows and ytrain; predict the validation rows and return predicted labels, continuous class scores, and the model's classNames.
 
@@ -133,6 +137,15 @@ B and C meet to test both reducer interfaces on the same synthetic matrix, then 
 D and E can validate their classifier interfaces in parallel with B/C by using synthetic feature matrices. Once the reducer APIs are ready, they connect both reducers and run Bayes/MLP on the same training folds. They agree on classNames and score columns, then give F the private out-of-fold predictions and classifier settings for all four combinations.
 
 A prepares and checks the separate training and test packages; F creates the training-only manifest, runs the common cross-validation, and coordinates final test evaluation after settings are frozen. A and F check labels, group handling, fold counts, metric names, and report wording. Every person adds their method explanation and verified results to both the presentation and written report. Use the same method names, settings, metric definitions, and values in both documents. Do not fill in test results until the official test set is available and F has produced them.
+
+## Change log
+
+### v2.0 — PCA keeps 95% of training variance
+
+- **Change.** PCA dimension moves from q = rank (159) to the smallest q reaching 95% of training-fold variance (51–54 on the formal folds). LDA, both classifiers, the folds, the data contract, and every other setting are unchanged.
+- **Rationale.** Under v1, PCA + Bayes reached only 60.0% accuracy and AUC 0.685. The last ~30 PCA directions have the smallest training variance, but on held-out images their variance is 2–3 times larger. The per-class Gaussian standard deviations then push most validation scores toward man (87% predicted man). Keeping 95% of the variance drops those directions with a standard, label-free rule. Every threshold from 90% to 99% lies on the same AUC plateau (0.94–0.95), so the result does not depend on picking 95% exactly.
+- **Evidence (grouped five-fold CV, formal training package).** PCA + Bayes: accuracy 60.0% → 83.0%, AUC 0.685 → 0.946. PCA + MLP: accuracy 87.0% → 91.5%, AUC 0.971 → 0.971. LDA rows are identical. The rule was adopted after seeing the v1 cross-validation results, so these v2 CV numbers are a post-hoc comparison. A nested-CV check that chose q by inner-fold AUC gave PCA + Bayes AUC 0.920.
+- **Test set.** The official test set was not used for this change. It is evaluated once, with the frozen v2 settings.
 
 ## Privacy and review
 

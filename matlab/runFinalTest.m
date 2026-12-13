@@ -25,6 +25,8 @@ arguments
     outputFolder (1,1) string
     options.GitCommit (1,1) string = ""
     options.WriteROCPlot (1,1) logical = true
+    options.PCARetainedVariance (1,1) double {mustBeReal, mustBeFinite, mustBePositive, ...
+        mustBeLessThanOrEqual(options.PCARetainedVariance, 100)} = 95
 end
 
 [parentFolder, outputFolder] = outputLocation(outputFolder);
@@ -45,12 +47,14 @@ if ~isequal(train.preprocessSpec, test.preprocessSpec)
 end
 config = runConfig(trainMatPath, testMatPath, options.GitCommit, methodOrder, classOrder);
 config.testLabelsAvailable = hasLabels;
+config.pca = pcaConfig(options.PCARetainedVariance);
 
 previousRng = rng;
 restoreRng = onCleanup(@() rng(previousRng));
 yTrain = train.y(:);
 reducers = ["PCA", "LDA"];
-fitReducers = {@fitPCA, @fitLDA};
+fitReducers = {@(X, y) fitPCA(X, y, 'RetainedVariance', options.PCARetainedVariance), ...
+    @fitLDA};
 transformReducers = {@transformPCA, @transformLDA};
 classifiers = ["Bayes", "MLP"];
 outcome = cell(numel(methodOrder), 1);
@@ -256,15 +260,27 @@ if ~isfolder(parentFolder)
 end
 end
 
+function pca = pcaConfig(retainedVariance)
+if retainedVariance < 100
+    rule = sprintf(['smallest q whose cumulative explained variance on all 200 training ' ...
+        'rows reaches %g%%, capped at the rank of the centered training matrix'], retainedVariance);
+    tag = 'v2';
+else
+    rule = 'rank of centered training matrix';
+    tag = 'v1';
+end
+pca = struct('pipelineVersion', tag, 'retainedVariancePercent', retainedVariance, ...
+    'dimensionRule', rule);
+end
+
 function config = runConfig(trainMatPath, testMatPath, gitCommit, methods, classOrder)
 config = struct('gitCommit', gitCommit, 'matlabRelease', version('-release'), ...
     'matlabVersion', version, 'platform', computer, 'toolboxes', ver, ...
-    'dataContractVersion', '1.1', 'projectSpecificationVersion', '1.1', ...
+    'dataContractVersion', '1.1', 'projectSpecificationVersion', '2.0', ...
     'evaluation', 'Fit on all 200 training rows; predict the 100 official test rows once.', ...
     'positiveClass', 'woman', 'scoreColumnOrder', classOrder, 'methods', methods);
 config.trainDataSha256 = sha256File(trainMatPath);
 config.testDataSha256 = sha256File(testMatPath);
-config.pca = struct('dimensionRule', 'rank of centered training matrix');
 config.lda = struct('outputDimension', 1, 'solver', 'SVD Moore-Penrose minimum norm');
 config.bayes = struct('distribution', 'normal', 'prior', 'empirical');
 config.mlp = struct('hiddenUnits', 10, 'activation', 'relu', 'standardize', true, ...

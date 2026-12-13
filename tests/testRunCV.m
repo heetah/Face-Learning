@@ -29,9 +29,18 @@ testCase.verifyTrue(all(isfinite(folds.AUC) & folds.AUC >= 0 & folds.AUC <= 1));
 testCase.verifyTrue(all(isfinite(folds.trainSeconds) & folds.trainSeconds >= 0));
 testCase.verifyTrue(all(isfinite(folds.inferenceSeconds) & folds.inferenceSeconds >= 0));
 
-% A seventh direction exists only in the first validation fold.
-pcaFoldOne = folds.fold == 1 & startsWith(folds.method, 'PCA');
-testCase.verifyEqual(folds.featureDim(pcaFoldOne), [6; 6]);
+% Default v2 rule: each fold keeps the fewest PCA directions reaching 95%
+% of its training variance, never more than the numerical rank.
+pcaRows = results.reductionSummary(results.reductionSummary.reducer == "PCA", :);
+testCase.verifyTrue(all(pcaRows.retainedVariancePercent >= 95 - 1e-9));
+testCase.verifyTrue(all(pcaRows.outputDim <= pcaRows.dataRank));
+for fold = 1:5
+    pcaFold = folds.fold == fold & startsWith(folds.method, 'PCA');
+    testCase.verifyEqual(folds.featureDim(pcaFold), ...
+        repmat(pcaRows.outputDim(pcaRows.fold == fold), 2, 1));
+end
+testCase.verifyEqual(results.runConfig.pca.pipelineVersion, 'v2');
+testCase.verifyEqual(results.runConfig.pca.retainedVariancePercent, 95);
 testCase.verifyEqual(folds.featureDim(startsWith(folds.method, 'LDA')), ones(10, 1));
 bayes = endsWith(folds.method, 'Bayes');
 testCase.verifyEqual(folds.numParameters(bayes), 4 * folds.featureDim(bayes));
@@ -70,6 +79,19 @@ testCase.verifyFalse(contains(fileread(fullfile(outputFolder, 'run_config.json')
 history = load(fullfile(outputFolder, 'mlp_training_history.mat'));
 testCase.verifyNumElements(history.mlpTrainingHistory, 10);
 testCase.verifyError(@() runCV(matPath, manifestPath, outputFolder), 'FaceLab:CV:OutputExists');
+end
+
+function testV1RuleKeepsFullRank(testCase)
+[matPath, manifestPath, ~, outputFolder] = syntheticFiles(testCase);
+results = runCV(matPath, manifestPath, outputFolder, ...
+    'PCARetainedVariance', 100, 'WriteROCPlot', false);
+folds = results.foldMetrics;
+% A seventh direction exists only in the first validation fold.
+pcaFoldOne = folds.fold == 1 & startsWith(folds.method, 'PCA');
+testCase.verifyEqual(folds.featureDim(pcaFoldOne), [6; 6]);
+pcaRows = results.reductionSummary(results.reductionSummary.reducer == "PCA", :);
+testCase.verifyEqual(pcaRows.outputDim, pcaRows.dataRank);
+testCase.verifyEqual(results.runConfig.pca.pipelineVersion, 'v1');
 end
 
 function testRejectsMisalignedManifest(testCase)
