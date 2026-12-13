@@ -18,6 +18,17 @@ function results = runFinalTest(trainMatPath, testMatPath, outputFolder, options
 %     test_confusion.csv      confusion counts and per-class sensitivity (PRIVATE)
 %     test_predictions.csv    per-image predictions (PRIVATE)
 %     final_models.mat        fitted reducers and classifiers (PRIVATE)
+%
+%   Options:
+%     'PCARetainedVariance'  percent of training variance PCA keeps (default 95, v2)
+%     'PCAMLPAugmentation'   "none" (default) | "flip". With "flip", PCA + MLP
+%                            (and only that method) refits its own PCA and MLP on
+%                            the 200 training rows plus their left-right mirrors
+%                            (400 rows). The other three methods always use the
+%                            200 original rows. Test rows are never augmented.
+%                            runProject.m uses "flip", the adopted final model.
+%     'AugmentPath'          train_augment.mat built by prepareAugmentation from
+%                            this exact train_dataset.mat (needed for "flip")
 
 arguments
     trainMatPath (1,1) string
@@ -27,6 +38,9 @@ arguments
     options.WriteROCPlot (1,1) logical = true
     options.PCARetainedVariance (1,1) double {mustBeReal, mustBeFinite, mustBePositive, ...
         mustBeLessThanOrEqual(options.PCARetainedVariance, 100)} = 95
+    options.PCAMLPAugmentation (1,1) string {mustBeMember(options.PCAMLPAugmentation, ...
+        ["none", "flip"])} = "none"
+    options.AugmentPath (1,1) string = ""
 end
 
 [parentFolder, outputFolder] = outputLocation(outputFolder);
@@ -48,10 +62,19 @@ end
 config = runConfig(trainMatPath, testMatPath, options.GitCommit, methodOrder, classOrder);
 config.testLabelsAvailable = hasLabels;
 config.pca = pcaConfig(options.PCARetainedVariance);
+augment = loadFlip(options, trainMatPath, train.sampleID);
+config.augmentation = struct('pcaMlpTraining', options.PCAMLPAugmentation, ...
+    'otherMethods', 'none', 'test', 'none', 'augmentSha256', augment.sha256, ...
+    'spec', augment.spec);
 
 previousRng = rng;
 restoreRng = onCleanup(@() rng(previousRng));
 yTrain = train.y(:);
+% Training set 1 is the 200 original rows; set 2 adds their mirrors (PCA + MLP only).
+trainSets = struct('X', {train.X}, 'y', {yTrain});
+if options.PCAMLPAugmentation == "flip"
+    trainSets(2) = struct('X', [train.X; augment.Xflip], 'y', [yTrain; yTrain]);
+end
 reducers = ["PCA", "LDA"];
 fitReducers = {@(X, y) fitPCA(X, y, 'RetainedVariance', options.PCARetainedVariance), ...
     @fitLDA};
@@ -59,39 +82,41 @@ transformReducers = {@transformPCA, @transformLDA};
 classifiers = ["Bayes", "MLP"];
 outcome = cell(numel(methodOrder), 1);
 models = struct('method', cell(numel(methodOrder), 1), 'reducer', [], 'classifier', []);
+reductions = cell(numel(reducers), numel(trainSets));
 
 for r = 1:numel(reducers)
-    started = tic;
-    reducer = fitReducers{r}(train.X, yTrain);
-    reducerFitSeconds = toc(started);
-    started = tic;
-    trainFeatures = transformReducers{r}(reducer, train.X);
-    trainTransformSeconds = toc(started);
-    started = tic;
-    testFeatures = transformReducers{r}(reducer, test.X);
-    testTransformSeconds = toc(started);
-
     for c = 1:numel(classifiers)
         method = reducers(r) + " + " + classifiers(c);
         k = find(methodOrder == method);
+        s = 1;
+        if method == "PCA + MLP" && options.PCAMLPAugmentation == "flip"
+            s = 2;
+        end
+        if isempty(reductions{r, s})
+            reductions{r, s} = reduce(fitReducers{r}, transformReducers{r}, ...
+                trainSets(s), test.X);
+        end
+        red = reductions{r, s};
         try
             [classifier, labels, scores, fitSeconds, predictSeconds, numParameters] = ...
-                classify(classifiers(c), trainFeatures, yTrain, testFeatures, classOrder);
+                classify(classifiers(c), red.trainFeatures, trainSets(s).y, ...
+                red.testFeatures, classOrder);
         catch cause
             failure = MException('FaceLab:Final:PipelineFailed', ...
                 'Final test failed for %s.', char(method));
             throw(addCause(failure, cause));
         end
-        outcome{k} = struct('method', method, 'featureDim', size(trainFeatures, 2), ...
+        outcome{k} = struct('method', method, 'nTrain', numel(trainSets(s).y), ...
+            'featureDim', size(red.trainFeatures, 2), ...
             'numParameters', numParameters, 'labels', labels, 'scores', scores, ...
-            'trainSeconds', reducerFitSeconds + trainTransformSeconds + fitSeconds, ...
-            'inferenceSeconds', testTransformSeconds + predictSeconds);
-        models(k) = struct('method', method, 'reducer', reducer, 'classifier', classifier);
+            'trainSeconds', red.fitSeconds + red.trainTransformSeconds + fitSeconds, ...
+            'inferenceSeconds', red.testTransformSeconds + predictSeconds);
+        models(k) = struct('method', method, 'reducer', red.reducer, 'classifier', classifier);
     end
 end
 
 % Labels are consulted only here, after every prediction already exists.
-[summary, confusion, predictions, rocCurves] = scoreAll(outcome, test, numel(yTrain), hasLabels);
+[summary, confusion, predictions, rocCurves] = scoreAll(outcome, test, hasLabels);
 
 if ~strcmp(config.trainDataSha256, sha256File(trainMatPath)) || ...
         ~strcmp(config.testDataSha256, sha256File(testMatPath))
@@ -102,6 +127,40 @@ results = struct('summary', summary, 'confusion', confusion, 'testPredictions', 
     'rocCurves', rocCurves, 'runConfig', config);
 writeResults(parentFolder, outputFolder, results, models, ...
     options.WriteROCPlot && hasLabels, hasLabels);
+end
+
+function red = reduce(fitReducer, transformReducer, trainSet, testX)
+started = tic;
+red.reducer = fitReducer(trainSet.X, trainSet.y);
+red.fitSeconds = toc(started);
+started = tic;
+red.trainFeatures = transformReducer(red.reducer, trainSet.X);
+red.trainTransformSeconds = toc(started);
+started = tic;
+red.testFeatures = transformReducer(red.reducer, testX);
+red.testTransformSeconds = toc(started);
+end
+
+function augment = loadFlip(options, trainMatPath, sampleID)
+augment = struct('sha256', "", 'spec', struct(), 'Xflip', []);
+if options.PCAMLPAugmentation == "none"
+    return;
+end
+if strlength(options.AugmentPath) == 0 || ~isfile(options.AugmentPath)
+    error('FaceLab:Final:MissingAugmentation', ...
+        'PCAMLPAugmentation "flip" needs AugmentPath pointing to train_augment.mat.');
+end
+A = load(char(options.AugmentPath));
+required = {'Xflip', 'sampleID', 'augmentSpec', 'trainDataSha256'};
+if ~all(isfield(A, required)) || ~isequal(string(A.sampleID(:)), string(sampleID(:))) || ...
+        ~strcmp(A.trainDataSha256, sha256File(trainMatPath)) || ...
+        ~isequal(size(A.Xflip), [numel(sampleID), 1024]) || any(~isfinite(A.Xflip(:)))
+    error('FaceLab:Final:AugmentationMismatch', ...
+        'train_augment.mat must be built from this exact train_dataset.mat.');
+end
+augment.sha256 = sha256File(options.AugmentPath);
+augment.spec = A.augmentSpec;
+augment.Xflip = A.Xflip;
 end
 
 function S = loadPackage(matPath)
@@ -174,9 +233,9 @@ end
 scores = scores(:, columns);
 end
 
-function [summary, confusion, predictions, rocCurves] = scoreAll(outcome, test, nTrain, hasLabels)
+function [summary, confusion, predictions, rocCurves] = scoreAll(outcome, test, hasLabels)
 if ~hasLabels
-    [summary, confusion, predictions, rocCurves] = predictionsOnly(outcome, test, nTrain);
+    [summary, confusion, predictions, rocCurves] = predictionsOnly(outcome, test);
     return;
 end
 truth = string(test.y(:));
@@ -195,7 +254,7 @@ for k = 1:numel(outcome)
     sensitivityMan = tn / (tn + fp);
     sensitivityWoman = tp / (tp + fn);
     [fpr, tpr, threshold, auc] = perfcurve(actualWoman, o.scores(:, 2), true);
-    rows{k} = struct('method', o.method, 'nTrain', nTrain, 'nTest', nTest, ...
+    rows{k} = struct('method', o.method, 'nTrain', o.nTrain, 'nTest', nTest, ...
         'tn', tn, 'fp', fp, 'fn', fn, 'tp', tp, 'accuracy', (tn + tp) / nTest, ...
         'balancedAccuracy', (sensitivityMan + sensitivityWoman) / 2, ...
         'sensitivityMan', sensitivityMan, 'sensitivityWoman', sensitivityWoman, ...
@@ -214,13 +273,13 @@ predictions = vertcat(predictionRows{:});
 rocCurves = vertcat(rocRows{:});
 end
 
-function [summary, confusion, predictions, rocCurves] = predictionsOnly(outcome, test, nTrain)
+function [summary, confusion, predictions, rocCurves] = predictionsOnly(outcome, test)
 nTest = size(test.X, 1);
 rows = cell(numel(outcome), 1);
 predictionRows = cell(numel(outcome), 1);
 for k = 1:numel(outcome)
     o = outcome{k};
-    rows{k} = struct('method', o.method, 'nTrain', nTrain, 'nTest', nTest, ...
+    rows{k} = struct('method', o.method, 'nTrain', o.nTrain, 'nTest', nTest, ...
         'accuracy', NaN, 'balancedAccuracy', NaN, 'AUC', NaN, ...
         'featureDim', o.featureDim, 'numParameters', o.numParameters, ...
         'trainSeconds', o.trainSeconds, 'inferenceSeconds', o.inferenceSeconds);
@@ -276,7 +335,7 @@ end
 function config = runConfig(trainMatPath, testMatPath, gitCommit, methods, classOrder)
 config = struct('gitCommit', gitCommit, 'matlabRelease', version('-release'), ...
     'matlabVersion', version, 'platform', computer, 'toolboxes', ver, ...
-    'dataContractVersion', '1.1', 'projectSpecificationVersion', '2.0', ...
+    'dataContractVersion', '1.1', 'projectSpecificationVersion', '2.1', ...
     'evaluation', 'Fit on all 200 training rows; predict the 100 official test rows once.', ...
     'positiveClass', 'woman', 'scoreColumnOrder', classOrder, 'methods', methods);
 config.trainDataSha256 = sha256File(trainMatPath);

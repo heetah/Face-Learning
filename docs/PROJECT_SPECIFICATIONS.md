@@ -1,4 +1,4 @@
-# Face-Learning project specifications v2.0
+# Face-Learning project specifications v2.1
 
 This file records the team's chosen implementation rules. It separates measured facts about the current image folder from engineering choices made so all six people can run the same experiment. If the course handout explicitly requires a different method, follow the handout and record the change in a reviewed commit before running results.
 
@@ -89,6 +89,8 @@ Use MATLAB fitcnb with DistributionNames set to normal and Prior set to empirica
 
 Use MATLAB fitcnet with one hidden fully connected layer of 10 units, ReLU activation, predictor standardization enabled, Lambda set to 0, and IterationLimit set to 1000. Use Twister seed 2026 immediately before fitting each fold. The 10-unit ReLU layer is the documented fitcnet baseline; it is fixed for reproducibility, not claimed optimal. Do not tune the network on outer validation data.
 
+**v2.1 training augmentation (PCA + MLP only).** PCA + MLP adds the left-right mirror of every training image (prepareAugmentation, Xflip) to its training set, and refits its own PCA and MLP on those rows: 320 rows per CV training fold, 400 rows in the final fit. Validation and test images are never augmented. The other three methods use the original rows only. Reproduce the CV result with runCV(..., 'AugmentPath', augmentPath, 'Augmentation', "flip") and read the PCA + MLP row; runFinalTest takes 'PCAMLPAugmentation', "flip" and runProject.m passes it.
+
 Record the exact MATLAB release, toolbox versions, training history, and model properties. Train on Ztrain only; fitcnet's standardization must be learned from that training matrix and then reused for validation. For input width d, hidden width h = 10, and two classes, trainable weights and biases total h(d + 1) + 2(h + 1) = 10d + 32. Report this count separately from standardization statistics.
 
 ## Shared MATLAB interface
@@ -139,6 +141,13 @@ D and E can validate their classifier interfaces in parallel with B/C by using s
 A prepares and checks the separate training and test packages; F creates the training-only manifest, runs the common cross-validation, and coordinates final test evaluation after settings are frozen. A and F check labels, group handling, fold counts, metric names, and report wording. Every person adds their method explanation and verified results to both the presentation and written report. Use the same method names, settings, metric definitions, and values in both documents. Do not fill in test results until the official test set is available and F has produced them.
 
 ## Change log
+
+### v2.1 — PCA + MLP adds mirrored training images
+
+- **Change.** The final PCA + MLP is trained on the 200 training images plus their left-right mirrors (400 rows); its PCA is fitted on the same 400 rows. PCA + Bayes, LDA + Bayes and LDA + MLP are unchanged. Test images are not augmented.
+- **Rule.** The augmentation adoption rule was fixed before the study (docs/AUGMENTATION_STUDY.md): mean AUC and mean accuracy not below no augmentation, and the five-fold standard deviation not larger. Under v2 only PCA + MLP meets all three, for both flip and brightness. Flip was chosen over brightness for its higher AUC and because brightness copies add rounding-error directions that break LDA.
+- **Evidence (grouped five-fold CV, v2).** PCA + MLP: accuracy 91.5 ± 6.8% → 92.0 ± 4.8%, AUC 0.971 → 0.983. The gain is one validation image, so it lies within fold noise.
+- **Test set.** Not used for this change.
 
 ### v2.0 — PCA keeps 95% of training variance
 
