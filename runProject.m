@@ -8,7 +8,8 @@
 %              five-fold cross-validation of the four methods.
 %   Section 2  Testing: set the test image folder (100 images). The program
 %              refits the four methods on all 200 training images and scores
-%              the test images once. Labels come from filenames that start with
+%              the test images once (PCA + MLP is trained on the 200 images plus
+%              their left-right mirrors, the adopted final model). Labels come from filenames that start with
 %              man/woman, or from an optional label CSV. Without labels it still
 %              writes per-image predictions and scores.
 
@@ -73,8 +74,17 @@ if all(isundefined(testInfo.y))
     end
 end
 
+% Adopted final model (spec v2.1): PCA + MLP adds the mirrored training images.
+% The mirrors are rebuilt from the training PNGs; test images are never augmented.
+if ~exist('trainRoot', 'var')
+    trainRoot = uigetdir(repoRoot, 'Select the training image folder (200 PNGs)');
+    assert(~isequal(trainRoot, 0), 'No training folder selected.');
+end
+augmentPath = prepareAugmentation(trainRoot, fileparts(trainMatPath));
+
 testOutput = tempname(privateFolder);
-testResults = runFinalTest(trainMatPath, testMatPath, testOutput);
+testResults = runFinalTest(trainMatPath, testMatPath, testOutput, ...
+    'PCAMLPAugmentation', "flip", 'AugmentPath', augmentPath);
 disp(testResults.summary(:, {'method', 'accuracy', 'AUC', 'featureDim', ...
     'numParameters', 'trainSeconds', 'inferenceSeconds'}))
 rocFile = fullfile(testOutput, 'test_roc.png');

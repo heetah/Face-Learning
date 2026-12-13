@@ -154,6 +154,44 @@ testCase.verifyError(@() runFinalTest(trainPath, testPath, outputFolder + "_part
     'FaceLab:Final:InvalidTestY');
 end
 
+function testFlipAugmentsOnlyPCAMLP(testCase)
+% "flip" refits PCA + MLP on 200 + 200 mirrored rows; the other methods and
+% the test rows stay untouched.
+[trainPath, testPath, outputFolder] = syntheticFiles(testCase);
+S = load(trainPath);
+Xflip = S.X;
+Xflip(:, 1:6) = S.X(:, [2 1 4 3 6 5]);  % a label-free stand-in for a mirror
+sampleID = S.sampleID;
+augmentSpec = struct('version', 'synthetic');
+trainDataSha256 = sha256File(trainPath);
+augmentPath = fullfile(fileparts(trainPath), 'train_augment.mat');
+save(augmentPath, 'Xflip', 'sampleID', 'augmentSpec', 'trainDataSha256');
+
+plain = runFinalTest(trainPath, testPath, outputFolder + "_plain", 'WriteROCPlot', false);
+flipped = runFinalTest(trainPath, testPath, outputFolder, 'WriteROCPlot', false, ...
+    'PCAMLPAugmentation', "flip", 'AugmentPath', augmentPath);
+testCase.verifyEqual(flipped.summary.nTrain, [200; 200; 400; 200]);
+testCase.verifyEqual(plain.summary.nTrain, repmat(200, 4, 1));
+p = plain.testPredictions;
+f = flipped.testPredictions;
+same = p.method ~= "PCA + MLP";
+testCase.verifyEqual(f.score_woman(same), p.score_woman(same), 'AbsTol', 1e-12);
+testCase.verifyGreaterThan(max(abs(f.score_woman(~same) - p.score_woman(~same))), 1e-6);
+models = load(fullfile(outputFolder, 'final_models.mat')).finalModels;
+testCase.verifyNotEqual(models(3).reducer.mu, models(1).reducer.mu);
+config = jsondecode(fileread(fullfile(outputFolder, 'final_run_config.json')));
+testCase.verifyEqual(config.augmentation.pcaMlpTraining, 'flip');
+testCase.verifyEqual(config.augmentation.augmentSha256, sha256File(augmentPath));
+
+testCase.verifyError(@() runFinalTest(trainPath, testPath, outputFolder + "_missing", ...
+    'PCAMLPAugmentation', "flip"), 'FaceLab:Final:MissingAugmentation');
+sampleID = flipud(sampleID);
+save(augmentPath, 'Xflip', 'sampleID', 'augmentSpec', 'trainDataSha256');
+testCase.verifyError(@() runFinalTest(trainPath, testPath, outputFolder + "_bad", ...
+    'PCAMLPAugmentation', "flip", 'AugmentPath', augmentPath), ...
+    'FaceLab:Final:AugmentationMismatch');
+end
+
 function [trainPath, testPath, outputFolder] = syntheticFiles(testCase)
 folder = tempname;
 mkdir(folder);

@@ -121,6 +121,54 @@ verifyEqual(testCase, transformPCA(m, Xvalid), ...
     (Xvalid - m.mu) * m.w, 'AbsTol', 1e-12);
 end
 
+function testRetainedVarianceRule(testCase)
+% Four orthogonal zero-mean score columns with variances in ratio 100:10:1:0.1,
+% i.e. 90.009, 9.0009, 0.90009 and 0.090009 percent of the total, so the
+% cumulative shares are 90.009, 99.009, 99.909 and 100 percent.
+H = hadamard(8);
+Z = H(:, 2:5) .* sqrt([100 10 1 0.1]);
+M = magic(5);
+Q = orth(M(:, 1:4));
+X = Z * Q' + (1:5);
+y = categorical(repmat({'man'; 'woman'}, 4, 1));
+full = fitPCA(X, y);
+verifyEqual(testCase, full.q, 4);
+verifyEqual(testCase, full.retainedVarianceTarget, 100);
+cases = [50 1; 90 1; 95 2; 99 2; 99.5 3; 99.95 4];
+for k = 1:size(cases, 1)
+    m = fitPCA(X, y, 'RetainedVariance', cases(k, 1));
+    verifyEqual(testCase, m.q, cases(k, 2), sprintf('threshold %g', cases(k, 1)));
+    verifyEqual(testCase, m.rank, 4);
+    verifySize(testCase, m.w, [5 cases(k, 2)]);
+    verifyEqual(testCase, m.w, full.w(:, 1:cases(k, 2)), 'AbsTol', 1e-10);
+    verifyGreaterThanOrEqual(testCase, m.retainedVariancePercent, cases(k, 1) - 1e-9);
+    verifyEqual(testCase, transformPCA(m, X), (X - m.mu) * m.w, 'AbsTol', 1e-12);
+end
+verifyTrue(testCase, rejects(@() fitPCA(X, y, 'RetainedVariance', 0)));
+verifyTrue(testCase, rejects(@() fitPCA(X, y, 'RetainedVariance', 101)));
+verifyTrue(testCase, rejects(@() fitPCA(X, y, 'RetainedVariance', NaN)));
+end
+
+function testFixedNumComponents(testCase)
+H = hadamard(8);
+Z = H(:, 2:5) .* sqrt([100 10 1 0.1]);
+M = magic(5);
+Q = orth(M(:, 1:4));
+X = Z * Q' + (1:5);
+y = categorical(repmat({'man'; 'woman'}, 4, 1));
+full = fitPCA(X, y);
+for q = 1:4
+    m = fitPCA(X, y, 'NumComponents', q);
+    verifyEqual(testCase, m.q, q);
+    verifyEqual(testCase, m.w, full.w(:, 1:q), 'AbsTol', 1e-10);
+end
+capped = fitPCA(X, y, 'NumComponents', 52);  % more than the rank
+verifyEqual(testCase, capped.q, 4);
+verifyTrue(testCase, rejects(@() fitPCA(X, y, 'NumComponents', 2.5)));
+verifyTrue(testCase, rejects(@() fitPCA(X, y, 'NumComponents', 0)));
+verifyTrue(testCase, rejects(@() fitPCA(X, y, 'NumComponents', 2, 'RetainedVariance', 95)));
+end
+
 function rejected = rejects(action)
 rejected = false;
 try
