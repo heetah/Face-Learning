@@ -86,7 +86,7 @@ disp(testResults.summary)
 
 `runFinalTest` 只用 200 張訓練圖擬合降維器與分類器，測試圖只做轉換與預測，標籤在所有預測完成後才用來算指標。輸出 `final_test_summary.csv`（可分享的彙總）、`test_roc.png`、`test_roc_curves.csv`、`final_run_config.json`，以及私有的 `test_confusion.csv`、`test_predictions.csv`、`final_models.mat`。
 
-Demo 時可直接開 [`runProject.m`](runProject.m) 逐節執行：第 1 節選訓練資料跑五折，第 2 節選測試資料跑最終評估。合成資料測試：`assertSuccess(runtests('tests/testRunFinalTest.m'))`。
+Demo 時可直接開 [`runProject.m`](runProject.m) 逐節執行：第 1 節選訓練資料跑五折，並列出一般版與翻轉版（每折訓練影像加上鏡像，驗證仍用原圖）兩張結果表，第 2 節選測試資料跑最終評估。合成資料測試：`assertSuccess(runtests('tests/testRunFinalTest.m'))`。
 
 ## 新版 GitHub 協作流程
 
