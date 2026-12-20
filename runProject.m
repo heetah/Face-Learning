@@ -5,7 +5,9 @@
 %
 %   Section 1  Training: set the training image folder (200 PNGs). The program
 %              builds the feature package and the shared five folds, then runs
-%              five-fold cross-validation of the four methods.
+%              five-fold cross-validation of the four methods twice: normal, and
+%              flip (each training fold plus its left-right mirrors; validation
+%              images stay original). Both summaries are printed.
 %   Section 2  Testing: set the test image folder (100 images). The program
 %              refits the four methods on all 200 training images and scores
 %              the test images once (PCA + MLP is trained on the 200 images plus
@@ -32,12 +34,26 @@ trainPackage = prepareData(trainRoot, privateFolder);
 trainMatPath = fullfile(trainPackage, 'train_dataset.mat');
 [~, ~, foldPaths] = prepareFHandoff(trainMatPath);
 
+cvColumns = {'method', 'accuracyMean', 'accuracySD', 'AUCMean', 'AUCSD', ...
+    'featureDimMax', 'numParametersMax', 'trainSecondsMean', 'inferenceSecondsMean'};
+
 cvOutput = tempname(privateFolder);
 cvResults = runCV(trainMatPath, foldPaths.manifest, cvOutput);
-disp(cvResults.summaryMetrics(:, {'method', 'accuracyMean', 'accuracySD', ...
-    'AUCMean', 'AUCSD', 'featureDimMax', 'numParametersMax', ...
-    'trainSecondsMean', 'inferenceSecondsMean'}))
-fprintf('Cross-validation results: %s\n', cvOutput);
+
+% Same folds again, with each training fold's left-right mirrors added.
+% Mirrors come only from that fold's training rows; validation stays original.
+augmentPath = prepareAugmentation(trainRoot, trainPackage);
+cvFlipOutput = tempname(privateFolder);
+cvFlipResults = runCV(trainMatPath, foldPaths.manifest, cvFlipOutput, ...
+    'Augmentation', "flip", 'AugmentPath', augmentPath);
+
+fprintf('\nFive-fold CV, normal (160 training images per fold):\n');
+disp(cvResults.summaryMetrics(:, cvColumns))
+fprintf(['Five-fold CV, flip (320 training images per fold, validation original;\n' ...
+    'the final model adopts flip for PCA + MLP only):\n']);
+disp(cvFlipResults.summaryMetrics(:, cvColumns))
+fprintf('Cross-validation results (normal): %s\n', cvOutput);
+fprintf('Cross-validation results (flip):   %s\n', cvFlipOutput);
 
 %% 2. Testing: final models on the independent test set
 if ~exist('repoRoot', 'var')
@@ -75,12 +91,16 @@ if all(isundefined(testInfo.y))
 end
 
 % Adopted final model (spec v2.1): PCA + MLP adds the mirrored training images.
-% The mirrors are rebuilt from the training PNGs; test images are never augmented.
-if ~exist('trainRoot', 'var')
-    trainRoot = uigetdir(repoRoot, 'Select the training image folder (200 PNGs)');
-    assert(~isequal(trainRoot, 0), 'No training folder selected.');
+% The mirrors come from the training PNGs; test images are never augmented.
+% Section 1 already built them next to trainMatPath; rebuild only if missing.
+if ~exist('augmentPath', 'var') || ~isfile(augmentPath) || ...
+        ~strcmp(fileparts(augmentPath), fileparts(trainMatPath))
+    if ~exist('trainRoot', 'var')
+        trainRoot = uigetdir(repoRoot, 'Select the training image folder (200 PNGs)');
+        assert(~isequal(trainRoot, 0), 'No training folder selected.');
+    end
+    augmentPath = prepareAugmentation(trainRoot, fileparts(trainMatPath));
 end
-augmentPath = prepareAugmentation(trainRoot, fileparts(trainMatPath));
 
 testOutput = tempname(privateFolder);
 testResults = runFinalTest(trainMatPath, testMatPath, testOutput, ...
